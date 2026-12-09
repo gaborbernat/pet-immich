@@ -89,6 +89,16 @@ def test_parallel_extraction_merges_unique_crops(
     np.testing.assert_allclose(actual.raw, np.repeat(baseline.raw, 30, axis=0))
 
 
+def test_extraction_worker_count_follows_environment(
+    extraction_state: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PET_EXTRACT_WORKERS", "1")
+    mocker.patch("pet_immich.extract.ProcessPoolExecutor", side_effect=AssertionError)
+    samples = [Sample(f"crop-{index}", f"asset-{index}", (0, 0, 1, 1)) for index in range(30)]
+    actual = extract(samples, extraction_state, "http://127.0.0.1")
+    assert sorted(actual.ids) == sorted(sample.id for sample in samples)
+
+
 @pytest.mark.parametrize(
     ("count", "eligible"),
     [pytest.param(0, True, id="missed-segmentation"), pytest.param(2, False, id="multiple-animals")],

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import multiprocessing
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import TYPE_CHECKING, Final, cast
@@ -35,7 +36,7 @@ def extract(
     tagger_url: str,
     *,
     refresh: bool = False,
-    workers: int = 4,
+    workers: int | None = None,
     models_directory: Path | None = None,
 ) -> Features:
     """Checkpoint by crop ID so interrupted backfills can resume without repeating inference."""
@@ -53,6 +54,8 @@ def extract(
     pending = [sample for sample in samples if sample.id not in stored]
     if not pending and existing is not None:
         return existing
+    if workers is None:
+        workers = int(os.environ.get("PET_EXTRACT_WORKERS", "4"))
     if workers > 1 and len(pending) > _CHECKPOINT_SIZE:
         return parallel_extract(pending, directory, tagger_url, models, existing, workers, refresh=refresh)
     return _serial_extract(pending, cache, tagger_url, models, existing, signature)

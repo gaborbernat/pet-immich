@@ -15,12 +15,13 @@ source .tox/dev/bin/activate
 
 Set these environment variables:
 
-| Variable              | Purpose                                                    |
-| --------------------- | ---------------------------------------------------------- |
-| `IMMICH_URL`          | Immich server URL                                          |
-| `IMMICH_API_KEY`      | API key with asset search and face read/create permissions |
-| `IMMICH_READ_API_KEY` | Optional separate key for asset search                     |
-| `PET_TAGGER_URL`      | Crop provider URL                                          |
+| Variable              | Purpose                                                             |
+| --------------------- | ------------------------------------------------------------------- |
+| `IMMICH_URL`          | Immich server URL                                                   |
+| `IMMICH_API_KEY`      | API key with asset search and face read/create permissions          |
+| `IMMICH_READ_API_KEY` | Optional separate key for asset search                              |
+| `PET_TAGGER_URL`      | Crop provider URL                                                   |
+| `PET_EXTRACT_WORKERS` | Optional extraction process count, default 4; each loads the models |
 
 Photo services accept loopback and private LAN IP addresses, or `localhost`. Requests bypass environment proxies and
 reject public destinations. Training and inference run locally.
