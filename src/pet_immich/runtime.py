@@ -6,7 +6,9 @@ import json
 import os
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from functools import partial
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 import httpx
@@ -20,6 +22,7 @@ from pet_immich.fusion import FusionModel
 from pet_immich.network import local_request
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     import numpy as np
@@ -98,31 +101,49 @@ def discover(directory: Path, client: httpx.Client, tagger_url: str) -> None:
     seen = set(json.loads(seen_path.read_text())) if seen_path.exists() else set()
     samples = load_samples(directory / "samples.json")
     seen.update(sample.asset_id for sample in samples)
-    page = 1
-    with httpx.Client(
-        trust_env=False, event_hooks={"request": [local_request]}, base_url=tagger_url, timeout=120
-    ) as tagger:
-        while True:
-            response = client.post("/api/search/metadata", json={"type": "IMAGE", "size": 1000, "page": page})
-            response.raise_for_status()
-            assets = response.json()["assets"]
-            for asset in assets["items"]:
-                if asset["id"] in seen:
-                    continue
-                detection = tagger.get(f"/api/asset/{asset['id']}/crops")
-                detection.raise_for_status()
+    pending = [asset for asset in _images(client) if asset["id"] not in seen]
+    sys.stdout.write(f"Discovery: {len(pending)} new assets\n")
+    sys.stdout.flush()
+    # The tagger loads its models when a request opens and unloads them once none is left. A load takes minutes on a
+    # small CPU, so two overlapping requests keep the models loaded for the batch and the timeout covers one load.
+    with (
+        httpx.Client(
+            trust_env=False, event_hooks={"request": [local_request]}, base_url=tagger_url, timeout=900
+        ) as tagger,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        try:
+            for asset, crops in zip(pending, pool.map(partial(_crops, tagger), pending), strict=True):
                 samples.extend(
-                    Sample(f"{asset['id']}:{index}", asset["id"], tuple(box), asset["fileCreatedAt"])
-                    for index, box in enumerate(detection.json()["crops"])
+                    Sample(f"{asset['id']}:{index}", asset["id"], box, asset["fileCreatedAt"])
+                    for index, box in enumerate(crops)
                 )
                 seen.add(asset["id"])
+        finally:
             save_samples(directory / "samples.json", samples)
             private_write(seen_path, json.dumps(sorted(seen)).encode())
-            sys.stdout.write(f"Discovery page {page}: {len(seen)} scanned assets, {len(samples)} cached crops\n")
+            sys.stdout.write(f"Discovery: {len(seen)} scanned assets, {len(samples)} cached crops\n")
             sys.stdout.flush()
-            if not assets.get("nextPage"):
-                return
-            page = int(assets["nextPage"])
+
+
+def _images(client: httpx.Client) -> Iterator[dict[str, str]]:
+    page = 1
+    while True:
+        response = client.post("/api/search/metadata", json={"type": "IMAGE", "size": 1000, "page": page})
+        response.raise_for_status()
+        assets = response.json()["assets"]
+        yield from cast("list[dict[str, str]]", assets["items"])
+        if not assets.get("nextPage"):
+            return
+        page = int(assets["nextPage"])
+
+
+def _crops(tagger: httpx.Client, asset: dict[str, str]) -> list[tuple[float, float, float, float]]:
+    response = tagger.get(f"/api/asset/{asset['id']}/crops")
+    response.raise_for_status()
+    return [
+        (left, top, right, bottom) for left, top, right, bottom in cast("list[list[float]]", response.json()["crops"])
+    ]
 
 
 def fetch_faces(client: httpx.Client, asset_id: str) -> list[Face]:

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -127,6 +128,52 @@ def test_discovery_handles_old_photos_uploaded_later(tmp_path: Path, mocker: Moc
         )
         discover(tmp_path, client, "http://tagger")
     assert [sample.asset_id for sample in load_samples(tmp_path / "samples.json")] == ["asset-1", "asset-2"]
+
+
+def test_discovery_overlaps_tagger_requests_so_models_stay_loaded(tmp_path: Path, mocker: MockerFixture) -> None:
+    save_samples(tmp_path / "samples.json", [])
+    both_open = threading.Barrier(2, timeout=5)
+    original = httpx.Client
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/search/metadata":
+            items = [{"id": f"asset-{index}", "fileCreatedAt": "2000-01-01T00:00:00Z"} for index in (1, 2)]
+            return httpx.Response(200, json={"assets": {"items": items, "nextPage": None}})
+        both_open.wait()
+        return httpx.Response(200, json={"crops": [[0, 0, 1, 1]]})
+
+    with original(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
+        mocker.patch(
+            "pet_immich.runtime.httpx.Client",
+            return_value=original(transport=httpx.MockTransport(respond), base_url="http://tagger"),
+        )
+        discover(tmp_path, client, "http://tagger")
+    assert [sample.asset_id for sample in load_samples(tmp_path / "samples.json")] == ["asset-1", "asset-2"]
+
+
+def test_discovery_keeps_progress_when_the_tagger_fails(tmp_path: Path, mocker: MockerFixture) -> None:
+    save_samples(tmp_path / "samples.json", [])
+    original = httpx.Client
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/search/metadata":
+            items = [{"id": f"asset-{index}", "fileCreatedAt": "2000-01-01T00:00:00Z"} for index in (1, 2)]
+            return httpx.Response(200, json={"assets": {"items": items, "nextPage": None}})
+        if request.url.path == "/api/asset/asset-2/crops":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"crops": [[0, 0, 1, 1]]})
+
+    with original(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
+        mocker.patch(
+            "pet_immich.runtime.httpx.Client",
+            return_value=original(transport=httpx.MockTransport(respond), base_url="http://tagger"),
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            discover(tmp_path, client, "http://tagger")
+    assert (
+        [sample.asset_id for sample in load_samples(tmp_path / "samples.json")],
+        json.loads((tmp_path / "scanned.json").read_text()),
+    ) == (["asset-1"], ["asset-1"])
 
 
 @pytest.mark.parametrize("fusion", [False, True], ids=["single-encoder", "fusion"])
