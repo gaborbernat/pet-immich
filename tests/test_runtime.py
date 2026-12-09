@@ -119,7 +119,7 @@ def test_discovery_handles_old_photos_uploaded_later(tmp_path: Path, mocker: Moc
                     }
                 },
             )
-        return httpx.Response(200, json={"crops": [[0, 0, 1, 1]]})
+        return httpx.Response(200, json={"crops": [{"crop_idx": 0, "bbox": [0, 0, 1, 1]}]})
 
     with original(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
         mocker.patch(
@@ -127,7 +127,10 @@ def test_discovery_handles_old_photos_uploaded_later(tmp_path: Path, mocker: Moc
             return_value=original(transport=httpx.MockTransport(respond), base_url="http://tagger"),
         )
         discover(tmp_path, client, "http://tagger")
-    assert [sample.asset_id for sample in load_samples(tmp_path / "samples.json")] == ["asset-1", "asset-2"]
+    assert [(sample.asset_id, sample.box) for sample in load_samples(tmp_path / "samples.json")] == [
+        ("asset-1", [0, 0, 1, 1]),
+        ("asset-2", [0, 0, 1, 1]),
+    ]
 
 
 def test_discovery_overlaps_tagger_requests_so_models_stay_loaded(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -140,7 +143,7 @@ def test_discovery_overlaps_tagger_requests_so_models_stay_loaded(tmp_path: Path
             items = [{"id": f"asset-{index}", "fileCreatedAt": "2000-01-01T00:00:00Z"} for index in (1, 2)]
             return httpx.Response(200, json={"assets": {"items": items, "nextPage": None}})
         both_open.wait()
-        return httpx.Response(200, json={"crops": [[0, 0, 1, 1]]})
+        return httpx.Response(200, json={"crops": [{"crop_idx": 0, "bbox": [0, 0, 1, 1]}]})
 
     with original(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
         mocker.patch(
@@ -161,7 +164,7 @@ def test_discovery_keeps_progress_when_the_tagger_fails(tmp_path: Path, mocker: 
             return httpx.Response(200, json={"assets": {"items": items, "nextPage": None}})
         if request.url.path == "/api/asset/asset-2/crops":
             return httpx.Response(503)
-        return httpx.Response(200, json={"crops": [[0, 0, 1, 1]]})
+        return httpx.Response(200, json={"crops": [{"crop_idx": 0, "bbox": [0, 0, 1, 1]}]})
 
     with original(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
         mocker.patch(

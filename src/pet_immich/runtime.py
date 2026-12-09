@@ -141,9 +141,8 @@ def _images(client: httpx.Client) -> Iterator[dict[str, str]]:
 def _crops(tagger: httpx.Client, asset: dict[str, str]) -> list[tuple[float, float, float, float]]:
     response = tagger.get(f"/api/asset/{asset['id']}/crops")
     response.raise_for_status()
-    return [
-        (left, top, right, bottom) for left, top, right, bottom in cast("list[list[float]]", response.json()["crops"])
-    ]
+    crops = cast("list[dict[str, list[float]]]", response.json()["crops"])
+    return [(left, top, right, bottom) for left, top, right, bottom in (crop["bbox"] for crop in crops)]
 
 
 def fetch_faces(client: httpx.Client, asset_id: str) -> list[Face]:
